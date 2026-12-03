@@ -47,6 +47,59 @@ _JsonDumpable = (
 _ExportModelDict = _Dict[str, _JsonDumpable]
 
 
+class _Float32Weights(list):
+    """JSON-compatible weight list retaining the source array's float32 dtype."""
+
+
+def _compact_model_weights(
+    value: _JsonDumpable
+) -> _JsonDumpable:
+    """Copy model dictionaries with shorter, lossless float32 weight decimals.
+
+    ``tolist()`` widens float32 weights to Python floats. Their default JSON
+    representation then preserves binary64 precision that the weights never had.
+    NumPy's shortest float32 decimal, parsed back to a Python float for the JSON
+    encoder, recovers the identical float32 bits when a model reader loads it.
+
+    Only lists tagged by the float32 exporter are compacted. Float64 models,
+    configuration and metadata retain full precision. Values changed by hooks
+    that are no longer exactly representable in float32 also retain precision.
+
+    """
+    if isinstance(value, dict):
+        is_model = all(key in value for key in ("architecture", "config", "weights"))
+        result = {}
+        for key, item in value.items():
+            if (
+                is_model
+                and key == "weights"
+                and isinstance(item, list)
+                and isinstance(item, _Float32Weights)
+            ):
+                with _np.errstate(over="ignore", invalid="ignore"):
+                    weights32 = _np.asarray(item, dtype=_np.float32)
+                result[key] = [
+                    (
+                        float(
+                            _np.format_float_scientific(weight32, unique=True, trim="-")
+                        )
+                        if isinstance(weight, float)
+                        and _np.isfinite(weight32)
+                        and float(weight32) == weight
+                        else weight
+                    )
+                    for weight, weight32 in zip(item, weights32)
+                ]
+            elif key == "metadata":
+                result[key] = item
+            else:
+                result[key] = _compact_model_weights(item)
+        return result
+    if isinstance(value, list):
+        return [_compact_model_weights(item) for item in value]
+    return value
+
+
 class Exportable(_abc.ABC):
     """
     Interface for my custon export format for use in the plugin.
@@ -186,24 +239,28 @@ class Exportable(_abc.ABC):
         self, model_dict: _ExportModelDict
     ) -> _ExportModelDict:
         """
-        Last steps before a model dictionary is written to disk: run the post hooks
-        (which may change the weights), then stamp `metadata.weights_hash`.
+        Last steps before a model dictionary is written to disk: run the post hooks,
+        compact float32 weight decimals losslessly, then stamp `metadata.weights_hash`.
         """
         model_dict = self._apply_export_model_dict_post_hooks(model_dict=model_dict)
-        # hash can't be a hook because there's a risk that a hook added after it could invalidate
-        # the hash.
-        return _stamp_weights_hash(model_dict)
+        # Compact only weights whose original dtype is known. Stamp the hash
+        # after hooks and compaction, using exactly the values written to JSON.
+        return _stamp_weights_hash(_compact_model_weights(model_dict))
 
     def _get_export_architecture(self) -> str:
         return self.__class__.__name__
 
     def _get_export_dict(self) -> _ExportModelDict:
+        weights = self._export_weights()
+        weights_list = weights.tolist()
+        if weights.dtype == _np.float32:
+            weights_list = _Float32Weights(weights_list)
         return {
             "version": _MODEL_VERSION,
             "metadata": self._get_non_user_metadata(),
             "architecture": self._get_export_architecture(),
             "config": self._export_config(),
-            "weights": self._export_weights().tolist(),
+            "weights": weights_list,
         }
 
     def _get_non_user_metadata(self) -> _Dict[str, _JsonDumpable]:
