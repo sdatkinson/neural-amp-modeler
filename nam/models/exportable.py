@@ -51,9 +51,7 @@ class _Float32Weights(list):
     """JSON-compatible weight list retaining the source array's float32 dtype."""
 
 
-def _compact_model_weights(
-    value: _JsonDumpable
-) -> _JsonDumpable:
+def _compact_model_weights(value: _JsonDumpable) -> _JsonDumpable:
     """Copy model dictionaries with shorter, lossless float32 weight decimals.
 
     ``tolist()`` widens float32 weights to Python floats. Their default JSON
@@ -64,7 +62,6 @@ def _compact_model_weights(
     Only lists tagged by the float32 exporter are compacted. Float64 models,
     configuration and metadata retain full precision. Values changed by hooks
     that are no longer exactly representable in float32 also retain precision.
-
     """
     if isinstance(value, dict):
         is_model = all(key in value for key in ("architecture", "config", "weights"))
@@ -73,7 +70,6 @@ def _compact_model_weights(
             if (
                 is_model
                 and key == "weights"
-                and isinstance(item, list)
                 and isinstance(item, _Float32Weights)
             ):
                 with _np.errstate(over="ignore", invalid="ignore"):

@@ -78,25 +78,25 @@ class TestExportJson(unittest.TestCase):
 
     def test_export_is_smaller_without_changing_other_numbers(self):
         weights = np.random.default_rng(42).standard_normal(4096).astype(np.float32)
-        for extension in (".nam",):
-            with self.subTest(extension=extension), TemporaryDirectory() as tmpdir:
-                model = _Model(weights)
-                model.FILE_EXTENSION = extension
-                metadata = {"measurement": 0.12345678901234567, "name": 'Amp "A"'}
-                model.export(tmpdir, other_metadata=metadata)
-                text = Path(tmpdir, "model" + extension).read_text()
-                decoded = json.loads(text)
-                baseline = {**decoded, "weights": weights.tolist()}
-                old_text = json.dumps(baseline)
-                self.assertLess(len(text), 0.65 * len(old_text))
-                self.assert_float32_bits_equal(decoded["weights"], weights)
-                self.assertEqual(decoded["config"], model._export_config())
-                for key, value in metadata.items():
-                    self.assertEqual(decoded["metadata"][key], value)
-                self.assertEqual(decoded["metadata"]["weights_hash"], weights_hash(decoded))
-                self.assertEqual(weights_hash(decoded), weights_hash(baseline))
-                self.assertIsInstance(decoded["weights"][0], float)
-                self.assertTrue(model.training)
+        with TemporaryDirectory() as tmpdir:
+            model = _Model(weights)
+            metadata = {"measurement": 0.12345678901234567, "name": 'Amp "A"'}
+            model.export(tmpdir, other_metadata=metadata)
+            text = Path(tmpdir, "model.nam").read_text()
+            decoded = json.loads(text)
+            baseline = {**decoded, "weights": weights.tolist()}
+            old_text = json.dumps(baseline)
+            self.assertLess(len(text), 0.65 * len(old_text))
+            self.assert_float32_bits_equal(decoded["weights"], weights)
+            self.assertEqual(decoded["config"], model._export_config())
+            for key, value in metadata.items():
+                self.assertEqual(decoded["metadata"][key], value)
+            self.assertEqual(
+                decoded["metadata"]["weights_hash"], weights_hash(decoded)
+            )
+            self.assertEqual(weights_hash(decoded), weights_hash(baseline))
+            self.assertIsInstance(decoded["weights"][0], float)
+            self.assertTrue(model.training)
 
     def test_float64_weights_keep_full_precision(self):
         # Even float64 values originating in float32 must stay exact as float64.
@@ -156,10 +156,12 @@ class TestExportJson(unittest.TestCase):
         weights64 = np.array([np.float32(0.1), np.pi], dtype=np.float64)
         container = {
             "architecture": "Sequential",
-            "config": {"models": [
-                _Model(weights32)._get_export_dict(),
-                _Model(weights64)._get_export_dict(),
-            ]},
+            "config": {
+                "models": [
+                    _Model(weights32)._get_export_dict(),
+                    _Model(weights64)._get_export_dict(),
+                ]
+            },
             "metadata": {},
             "weights": [],
         }
