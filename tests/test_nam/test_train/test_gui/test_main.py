@@ -3,11 +3,12 @@
 # Author: Steven Atkinson (steven@atkinson.mn)
 
 import inspect
-import tkinter as tk
 
 import pytest
 
-from nam.train import gui
+tk = pytest.importorskip("tkinter")
+
+from nam.train import gui  # noqa E402
 
 # class TestPathButton(object):
 #     def test_system_text_color(self):

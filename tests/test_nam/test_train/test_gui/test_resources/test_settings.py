@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from nam.train.gui._resources import settings
+pytest.importorskip("tkinter")
+
+from nam.train.gui._resources import settings  # noqa E402
 
 _NEWEST_AVAILABLE_VERSION_KEY = settings._NEWEST_AVAILABLE_VERSION_KEY
 _NEVER_SHOW_AGAIN_KEY = settings._NEVER_SHOW_AGAIN_KEY
