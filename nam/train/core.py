@@ -11,7 +11,6 @@ Used by the GUI and Colab trainers.
 import hashlib as _hashlib
 import importlib.resources as _resources
 import json as _json
-import tkinter as _tk
 from copy import deepcopy as _deepcopy
 from functools import partial as _partial
 from pathlib import Path as _Path
@@ -1093,9 +1092,23 @@ def _print_nasty_checks_warning():
 
 
 def _nasty_checks_modal():
+    """
+    Show the warning in a modal dialog if a GUI is available; otherwise, fall back to
+    printing it.
+    """
+    try:
+        import tkinter as _tk
+    except ImportError:  # e.g. headless Python builds without Tk
+        _print_nasty_checks_warning()
+        return
+
     msg = "You are ignoring the checks!\nYour model might turn out bad!"
 
-    root = _tk.Tk()
+    try:
+        root = _tk.Tk()
+    except _tk.TclError:  # e.g. no display
+        _print_nasty_checks_warning()
+        return
     root.withdraw()  # hide the root window
     modal = _tk.Toplevel(root)
     modal.geometry("300x100")
