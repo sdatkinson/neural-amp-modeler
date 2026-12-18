@@ -57,3 +57,40 @@ see a plot that compares the model's prediction against your recording:
 Close that plot, and your model will be saved. To use it, point 
 `the plugin <https://github.com/sdatkinson/NeuralAmpModelerPlugin>`_ at the file
 and you're good to go!
+
+Prefill trainer settings
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+To prefill trainer fields on startup, add a ``trainer_defaults`` object to
+``nam/train/gui/_resources/settings.json`` inside your checkout or Python
+installation. Create the UTF-8 JSON file if needed or add the object alongside
+existing settings. Each field is optional:
+
+.. code-block:: json
+
+    {
+        "trainer_defaults": {
+            "input_audio": "~/captures/input.wav",
+            "train_destination": "~/captures/models",
+            "modeled_by": "Your Name",
+            "reamp_send_level": null,
+            "reamp_return_level": null,
+            "silent_run": true,
+            "save_esr_plot": true,
+            "epochs": 20,
+            "reamp_latency": null,
+            "threshold_esr": 0.01
+        }
+    }
+
+Use an existing NAM input WAV and an existing destination folder. Paths can
+be absolute, start with ``~``, or be relative to the settings file. Reamp
+levels are measured in dBu. Reamp latency is a signed integer in samples, or
+``null`` for automatic calibration. Use a positive integer for epochs and a
+non-negative number for Threshold ESR, or ``null`` to leave the threshold off.
+Missing or invalid values use the trainer's usual defaults.
+
+Restart the trainer to load changes. Select the reamped Output Audio for
+your capture as usual. Open "Metadata..." and click "Ok" to
+apply the prefilled metadata to a training run. Edits made in the trainer apply
+in the current session. Edit the JSON file to change startup defaults.

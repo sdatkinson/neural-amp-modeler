@@ -45,6 +45,8 @@ from typing import Sequence as _Sequence
 
 try:  # 3rd-party and 1st-party imports
     import torch as _torch
+    from audioread import DecodeError as _AudioDecodeError
+    from soundfile import SoundFileError as _SoundFileError
 
     from nam import __version__
     from nam.data import Split as _Split
@@ -77,9 +79,7 @@ _BUTTON_WIDTH = 20
 _BUTTON_HEIGHT = 2
 _TEXT_WIDTH = 70
 
-_DEFAULT_DELAY = None
 _DEFAULT_IGNORE_CHECKS = False
-_DEFAULT_THRESHOLD_ESR = None
 
 _ADVANCED_OPTIONS_LEFT_WIDTH = 12
 _ADVANCED_OPTIONS_RIGHT_WIDTH = 12
@@ -161,14 +161,14 @@ class _PathButton(object):
         hooks: _Optional[_Sequence[_Callable[[], None]]] = None,
         color_when_not_set: str = "#EF0000",  # Darker red
         color_when_set: str = _SYSTEM_TEXT_COLOR,
-        default: _Optional[_Path] = None,
+        default: _Optional[str] = None,
     ):
         """
         :param hooks: Callables run at the end of setting the value.
         """
         self._button_text = button_text
         self._info_str = info_str
-        self._path: _Optional[_Path] = default
+        self._path: str | tuple[str, ...] | None = default
         self._path_type = path_type
         self._path_key = path_key
         self._frame = frame
@@ -207,7 +207,7 @@ class _PathButton(object):
             )
 
     @property
-    def val(self) -> _Optional[_Path]:
+    def val(self) -> str | tuple[str, ...] | None:
         return self._path
 
     def _set_text(self):
@@ -474,6 +474,7 @@ class GUI(object):
         self._root = _tk.Tk()
         self._root.title(f"NAM Trainer - v{__version__}")
         self._widgets = {}
+        defaults = _settings.get_trainer_defaults()
 
         # Buttons for paths:
         self._frame_input = _tk.Frame(self._root)
@@ -485,6 +486,7 @@ class GUI(object):
             _PathType.FILE,
             _settings.PathKey.INPUT_FILE,
             hooks=[self._check_button_states],
+            default=defaults.input_audio,
         )
 
         self._frame_output_path = _tk.Frame(self._root)
@@ -507,10 +509,15 @@ class GUI(object):
             _PathType.DIRECTORY,
             _settings.PathKey.TRAINING_DESTINATION,
             hooks=[self._check_button_states],
+            default=defaults.train_destination,
         )
 
         # Metadata
-        self.user_metadata = _UserMetadata()
+        self.user_metadata = _UserMetadata(
+            modeled_by=defaults.modeled_by,
+            input_level_dbu=defaults.reamp_send_level,
+            output_level_dbu=defaults.reamp_return_level,
+        )
         self._frame_metadata = _tk.Frame(self._root)
         self._frame_metadata.pack(anchor="w")
         self._widgets["metadata"] = _tk.Button(
@@ -524,7 +531,9 @@ class GUI(object):
         self.user_metadata_flag = False
 
         # This should probably be to the right somewhere
-        self._get_additional_options_frame()
+        self._get_additional_options_frame(
+            silent_run=defaults.silent_run, save_esr_plot=defaults.save_esr_plot
+        )
 
         # Last frames: advanced options & train in the SE corner:
         self._frame_advanced_options = _tk.Frame(self._root)
@@ -535,10 +544,10 @@ class GUI(object):
 
         # Advanced options for training
         self.advanced_options = AdvancedOptions(
-            num_epochs=_DEFAULT_NUM_EPOCHS,
-            latency=_DEFAULT_DELAY,
+            num_epochs=defaults.epochs or _DEFAULT_NUM_EPOCHS,
+            latency=defaults.reamp_latency,
             ignore_checks=_DEFAULT_IGNORE_CHECKS,
-            threshold_esr=_DEFAULT_THRESHOLD_ESR,
+            threshold_esr=defaults.threshold_esr,
         )
         # Window to edit them:
 
@@ -592,7 +601,7 @@ class GUI(object):
             return
         self._widgets[_GUIWidgets.TRAIN]["state"] = _tk.NORMAL
 
-    def _get_additional_options_frame(self):
+    def _get_additional_options_frame(self, *, silent_run: bool, save_esr_plot: bool):
         # Checkboxes
         # TODO get these definitions into __init__()
         self._frame_checkboxes = _tk.Frame(self._root)
@@ -614,9 +623,9 @@ class GUI(object):
         make_checkbox(
             _CheckboxKeys.SILENT_TRAINING,
             "Silent run (suggested for batch training)",
-            False,
+            silent_run,
         )
-        make_checkbox(_CheckboxKeys.SAVE_PLOT, "Save ESR plot automatically", True)
+        make_checkbox(_CheckboxKeys.SAVE_PLOT, "Save ESR plot automatically", save_esr_plot)
 
         # Grid them:
         row = 1
@@ -820,7 +829,14 @@ class GUI(object):
             return msg
 
         # Validate input
-        input_validation = _core.validate_input(input_path)
+        try:
+            input_validation = _core.validate_input(input_path)
+        except (OSError, EOFError, _AudioDecodeError, _SoundFileError) as error:
+            message = f"Could not read the input audio file {input_path}."
+            if str(error):
+                message += f"\n{error}"
+            self._wait_while_func(_OkModal, message)
+            return False
         if not input_validation.passed:
             self._wait_while_func(
                 (lambda resume, *args, **kwargs: _OkModal(resume, *args, **kwargs)),

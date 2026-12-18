@@ -2,6 +2,7 @@
 # Created Date: Tuesday September 17th 2024
 # Author: Steven Atkinson (steven@atkinson.mn)
 
+import json
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -37,6 +38,116 @@ class TestLastPaths(object):
         # Default path (package dir) should be unchanged: either missing or no key
         default_result = settings.get_last_path(key)
         assert default_result is None or default_result != value
+
+
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        (None, None),
+        ('{"last_paths": {}, "update": {}}', None),
+        ('{"trainer_defaults": {}}', None),
+        ('{"trainer_defaults": []}', None),
+        ('{"trainer_defaults": {"modeled_by": null}}', None),
+        ('{"trainer_defaults": {"modeled_by": 123}}', None),
+        ('{"trainer_defaults": {"modeled_by": "  "}}', None),
+        ('{"trainer_defaults": {"modeled_by": " Capture Maker "}}', "Capture Maker"),
+    ],
+)
+def test_trainer_default_modeled_by(tmp_path: Path, contents, expected):
+    settings_path = tmp_path / "settings.json"
+    if contents is not None:
+        settings_path.write_text(contents)
+
+    defaults = settings.get_trainer_defaults(settings_path=settings_path)
+    assert defaults.modeled_by == expected
+
+
+def test_get_all_trainer_defaults(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    input_audio = tmp_path / "input.wav"
+    input_audio.touch()
+    destination = tmp_path / "models"
+    destination.mkdir()
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(
+        json.dumps(
+            {
+                "trainer_defaults": {
+                    "input_audio": "input.wav",
+                    "train_destination": "~/models",
+                    "modeled_by": "Capture Maker",
+                    "reamp_send_level": -6.5,
+                    "reamp_return_level": 0,
+                    "silent_run": True,
+                    "save_esr_plot": False,
+                    "epochs": 12,
+                    "reamp_latency": -4,
+                    "threshold_esr": 0.01,
+                }
+            }
+        )
+    )
+
+    settings.set_last_path(
+        settings.PathKey.INPUT_FILE, input_audio, settings_path=settings_path
+    )
+    settings.set_update_settings(never_show_again=True, settings_path=settings_path)
+
+    assert settings.get_trainer_defaults(settings_path=settings_path) == (
+        settings.TrainerDefaults(
+            input_audio=str(input_audio),
+            train_destination=str(destination),
+            modeled_by="Capture Maker",
+            reamp_send_level=-6.5,
+            reamp_return_level=0.0,
+            silent_run=True,
+            save_esr_plot=False,
+            epochs=12,
+            reamp_latency=-4,
+            threshold_esr=0.01,
+        )
+    )
+
+
+def test_invalid_trainer_values_fall_back_independently(tmp_path: Path):
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(
+        json.dumps(
+            {
+                "trainer_defaults": {
+                    "input_audio": str(tmp_path),
+                    "train_destination": "missing-directory",
+                    "modeled_by": "Capture Maker",
+                    "reamp_send_level": True,
+                    "reamp_return_level": float("inf"),
+                    "silent_run": "true",
+                    "save_esr_plot": 0,
+                    "epochs": 0,
+                    "reamp_latency": False,
+                    "threshold_esr": -0.01,
+                }
+            }
+        )
+    )
+
+    assert settings.get_trainer_defaults(settings_path=settings_path) == (
+        settings.TrainerDefaults(modeled_by="Capture Maker")
+    )
+
+
+@pytest.mark.parametrize("contents", ["{broken", "[]"])
+def test_invalid_settings_file_is_preserved(tmp_path: Path, contents):
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(contents)
+
+    assert settings.get_trainer_defaults(settings_path=settings_path) == settings.TrainerDefaults()
+    assert settings.get_last_path(settings.PathKey.INPUT_FILE, settings_path=settings_path) is None
+    assert not settings.get_update_settings(settings_path=settings_path)[_NEVER_SHOW_AGAIN_KEY]
+    settings.set_last_path(settings.PathKey.INPUT_FILE, tmp_path, settings_path=settings_path)
+    settings.set_update_settings(never_show_again=True, settings_path=settings_path)
+
+    assert settings_path.read_text() == contents
 
 
 class TestUpdateSettings(object):
