@@ -796,7 +796,8 @@ def _check_data(
     else:
         print(f"Checks not implemented for input version {input_version}; skip")
         return None
-    out = f(input_path, output_path, delay, silent)
+    # By keyword: not every check takes `delay`, and it mustn't land in `silent`.
+    out = f(input_path, output_path, delay=delay, silent=silent)
     # Issue 442: Deprecate inputs
     if input_version.major != 3:
         print(
@@ -1577,14 +1578,19 @@ class _LengthValidation(_BaseModel):
 
 
 class DataValidationOutput(_BaseModel):
+    """
+    :param checks: None if not run because there's no latency to run it with
+    :param pytorch: Same as `checks`
+    """
+
     passed: bool
     passed_critical: bool
     sample_rate: _SampleRateValidation
     length: _LengthValidation
     input_version: str
     latency: _metadata.Latency
-    checks: _metadata.DataChecks
-    pytorch: _PyTorchDataValidation
+    checks: _Optional[_metadata.DataChecks]
+    pytorch: _Optional[_PyTorchDataValidation]
 
 
 def _check_audio_sample_rates(
@@ -1674,14 +1680,29 @@ def validate_data(
         val for val in latency_analysis.calibration.warnings.model_dump().values()
     ):
         passed = False
-    final_latency = _get_final_latency(latency_analysis)
+    try:
+        final_latency = _get_final_latency(latency_analysis)
+    except _FinalLatencyError as e:
+        # Everything below needs a latency. Fail this file only, so that the caller
+        # can go on to validate the others.
+        print(f"{output_path}: {e}")
+        return DataValidationOutput(
+            passed=False,
+            passed_critical=False,
+            sample_rate=sample_rate_validation,
+            length=length_validation,
+            input_version=str(input_version),
+            latency=latency_analysis,
+            checks=None,
+            pytorch=None,
+        )
 
     # Other data checks based on input file version
     data_checks = _check_data(
         input_path,
         output_path,
         input_version,
-        latency_analysis.calibration.recommended,
+        final_latency,
         silent=True,
     )
     passed = passed and data_checks.passed

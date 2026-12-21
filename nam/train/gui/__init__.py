@@ -802,6 +802,16 @@ class GUI(object):
                         " seconds shorter than the input)\n"
                     )
             if validation_output.latency.manual is None:
+                if validation_output.latency.calibration.warnings.not_detected:
+                    msg += (
+                        "\t\t* No response to the calibration blips was detected, so the "
+                        "latency is unknown.\n"
+                        "\t\t  Check that this file isn't silent or recorded from the "
+                        "wrong source. If the\n"
+                        '\t\t  recording is right, set "Reamp latency" under Advanced '
+                        "options.\n"
+                        "\t\t  The remaining checks were not run.\n"
+                    )
                 if validation_output.latency.calibration.warnings.matches_lookahead:
                     msg += (
                         "\t\t* The calibrated latency is the maximum allowed. This is "
@@ -809,9 +819,16 @@ class GUI(object):
                     )
                 if validation_output.latency.calibration.warnings.disagreement_too_high:
                     msg += "\t\t* The calculated latencies are too different from each other.\n"
-            if not validation_output.checks.passed:
+            # `checks` and `pytorch` are None when they couldn't be run.
+            if (
+                validation_output.checks is not None
+                and not validation_output.checks.passed
+            ):
                 msg += "\t\t* A data check failed (TODO in more detail).\n"
-            if not validation_output.pytorch.passed:
+            if (
+                validation_output.pytorch is not None
+                and not validation_output.pytorch.passed
+            ):
                 msg += "\t\t* PyTorch data set errors:\n"
                 for split in _Split:
                     split_validation = getattr(validation_output.pytorch, split.value)
