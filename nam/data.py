@@ -784,12 +784,13 @@ class Dataset(AbstractDataset, _InitializableFromConfig):
         assert x.ndim == 1
         assert y.ndim == 1
         assert len(x) == len(y)
-        if nx > len(x):
-            raise RuntimeError(  # TODO XYError?
-                f"Input of length {len(x)}, but receptive field is {nx}."
+        # E.g. a latency that's longer than the data set itself.
+        n_min = nx if ny is None else nx + ny - 1
+        if len(x) < n_min:
+            raise XYError(
+                f"Input of length {len(x)} is too short; at least {n_min} samples are "
+                f"needed (receptive field {nx})."
             )
-        if ny is not None:
-            assert ny <= len(y) - nx + 1
         if _torch.abs(y).max() >= 1.0:
             msg = "Output clipped."
             if self._y_path is not None:

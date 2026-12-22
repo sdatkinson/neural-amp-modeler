@@ -279,6 +279,22 @@ class TestDataset(object):
             with pytest.raises(data.XYError):
                 init()
 
+    @pytest.mark.parametrize(
+        "delay,ny", ((14, None), (-14, None), (10, 8), (100, None))
+    )
+    def test_delay_leaves_too_little_data(self, delay: int, ny):
+        x = torch.zeros(16)
+        with pytest.raises(data.XYError):
+            data.Dataset(
+                x,
+                x,
+                nx=4,
+                ny=ny,
+                delay=delay,
+                sample_rate=_DEFAULT_SAMPLE_RATE,
+                require_input_pre_silence=None,
+            )
+
     def _create_xy(
         self,
         n: int = 7,

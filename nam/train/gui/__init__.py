@@ -802,16 +802,6 @@ class GUI(object):
                         " seconds shorter than the input)\n"
                     )
             if validation_output.latency.manual is None:
-                if validation_output.latency.calibration.warnings.not_detected:
-                    msg += (
-                        "\t\t* No response to the calibration blips was detected, so the "
-                        "latency is unknown.\n"
-                        "\t\t  Check that this file isn't silent or recorded from the "
-                        "wrong source. If the\n"
-                        '\t\t  recording is right, set "Reamp latency" under Advanced '
-                        "options.\n"
-                        "\t\t  The remaining checks were not run.\n"
-                    )
                 if validation_output.latency.calibration.warnings.matches_lookahead:
                     msg += (
                         "\t\t* The calibrated latency is the maximum allowed. This is "
@@ -856,13 +846,33 @@ class GUI(object):
             for output_path in output_paths
         }
         if any(not fv.passed for fv in file_validation_outputs.values()):
+            failed = {
+                output_path: fv
+                for output_path, fv in file_validation_outputs.items()
+                if not fv.passed
+            }
             msg = "The following output files failed checks:\n" + "".join(
-                [
-                    make_message_for_file(output_path, fv)
-                    for output_path, fv in file_validation_outputs.items()
-                    if not fv.passed
-                ]
+                make_message_for_file(output_path, fv)
+                for output_path, fv in failed.items()
+                # Skip files that the shared explanation below says everything about
+                if fv.checks is not None
+                or not (fv.sample_rate.passed and fv.length.passed)
             )
+            # Files whose latency is unknown (so `checks` weren't run) share one
+            # explanation, so that a big batch doesn't push the button off the screen.
+            unknown_latency = [path for path, fv in failed.items() if fv.checks is None]
+            if unknown_latency:
+                msg += (
+                    "\n\tNo calibration blips were detected, so the latency is unknown "
+                    "for:\n"
+                    + "".join(f"\t\t{_Path(path).name}\n" for path in unknown_latency)
+                    + "\tCheck their routing and that they aren't silent, then fix or "
+                    "remove them.\n"
+                    '\tIf a take is fine but needs a manual "Reamp latency", train it '
+                    "on its own:\n"
+                    "\tthat setting applies to every file in the batch.\n"
+                    "\tTheir remaining checks were not run.\n"
+                )
             if all(fv.passed_critical for fv in file_validation_outputs.values()):
                 msg += "\nIgnore and proceed?"
 
