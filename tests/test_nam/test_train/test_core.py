@@ -336,6 +336,159 @@ def test_v3_check_doesnt_make_figure_if_silent(mocker):
         core._check_v3(input_path, output_path, silent=True)
 
 
+@pytest.mark.parametrize("delay, silent", ((0, True), (100, False)))
+def test_check_data_doesnt_take_delay_for_silent(mocker, tmp_path, delay, silent):
+    plt = mocker.patch.object(core, "_plt")
+    # Random data, so the validation replicates don't match and there's a plot to make
+    x = np.random.rand(core._V3_DATA_INFO.t_validate + 1) - 0.5
+    path = tmp_path / "x.wav"
+    np_to_wav(x, path)
+
+    checks = core._check_data(path, path, Version(3, 0, 0), delay, silent)
+
+    assert not checks.passed
+    assert plt.show.called != silent
+
+
+def _write_synthetic_input(path: Path) -> np.ndarray:
+    """
+    The parts of a v3 input file that validation looks at: the calibration blips and
+    two identical validation segments, at the start and at the end.
+    """
+    x = np.zeros(1_200_000)
+    replicate = 0.1 * (np.random.default_rng(0).random(96_000) - 0.5)
+    x[: len(replicate)] = replicate
+    x[-core._V3_DATA_INFO.t_validate :][: len(replicate)] = replicate
+    x[list(core._V3_DATA_INFO.blip_locations[0])] = 0.9
+    np_to_wav(x, path)
+    return x
+
+
+def test_validate_data_fails_only_the_files_without_a_latency(mocker, tmp_path):
+    mocker.patch.object(
+        core, "_detect_input_version", return_value=(Version(3, 0, 0), True)
+    )
+    plt = mocker.patch.object(core, "_plt")
+    input_path = tmp_path / "input.wav"
+    x = _write_synthetic_input(input_path)
+    outputs = {
+        "silent": np.zeros_like(x),
+        "noise": 1.0e-5 * (np.random.default_rng(1).random(len(x)) - 0.5),
+        "good": np.concatenate([np.zeros(50), x[:-50]]),
+    }
+
+    results = {}
+    for name, y in outputs.items():
+        output_path = tmp_path / f"{name}.wav"
+        np_to_wav(y, output_path)
+        results[name] = core.validate_data(input_path, output_path, None)
+
+    for name in ("silent", "noise"):
+        assert not results[name].passed
+        assert not results[name].passed_critical
+        assert results[name].latency.calibration.warnings.not_detected
+        # Not run, so no results
+        assert results[name].checks is None
+        assert results[name].pytorch is None
+    assert results["good"].passed
+    assert results["good"].passed_critical
+    assert results["good"].latency.calibration.recommended == 49
+    # Nothing that someone would have to close before the next file
+    plt.figure.assert_not_called()
+    plt.show.assert_not_called()
+
+
+def test_train_still_plots_a_failed_calibration(mocker, tmp_path):
+    """
+    Only validate_data() suppresses the plot.
+    """
+    mocker.patch.object(
+        core, "_detect_input_version", return_value=(Version(3, 0, 0), True)
+    )
+    plt = mocker.patch.object(core, "_plt")
+    input_path, output_path = tmp_path / "input.wav", tmp_path / "output.wav"
+    np_to_wav(np.zeros_like(_write_synthetic_input(input_path)), output_path)
+
+    with pytest.raises(core._FinalLatencyError):
+        core.train(input_path, output_path, tmp_path, silent=True)
+
+    plt.show.assert_called_once()
+
+
+@pytest.mark.parametrize("major_version", (2, 3))
+@pytest.mark.parametrize("user_latency", (0, 100))
+def test_validate_data_uses_manual_latency_without_blips(
+    mocker, tmp_path, major_version, user_latency
+):
+    mocker.patch.object(
+        core,
+        "_detect_input_version",
+        return_value=(Version(major_version, 0, 0), True),
+    )
+    plt = mocker.patch.object(core, "_plt")
+    check_data = mocker.spy(core, "_check_data")
+    get_data_config = mocker.spy(core, "_get_data_config")
+    input_path, output_path = tmp_path / "input.wav", tmp_path / "output.wav"
+    np_to_wav(np.zeros_like(_write_synthetic_input(input_path)), output_path)
+
+    result = core.validate_data(input_path, output_path, user_latency)
+
+    assert result.latency.manual == user_latency
+    assert check_data.call_args.args[3] == user_latency
+    assert get_data_config.call_args.kwargs["latency"] == user_latency
+    assert result.checks is not None
+    assert result.pytorch is not None
+    plt.figure.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "delay, inside",
+    (
+        (-48_000, False),
+        (-23_991, False),
+        (-23_990, True),
+        (0, True),
+        (23_000, True),
+        (23_001, False),
+        (24_000, False),
+        (48_000, False),
+    ),
+)
+def test_check_v2_only_uses_blips_inside_the_recording(tmp_path, delay, inside):
+    # Periodic, so that every window of the right length matches the others and only
+    # the latency decides whether the check can pass.
+    period = 0.5 * (np.random.default_rng(0).random(1_000) - 0.5)
+    path = tmp_path / "y.wav"
+    np_to_wav(np.tile(period, 1_200), path)
+
+    checks = core._check_v2(path, path, delay, silent=True)
+
+    assert checks.passed == inside
+
+
+@pytest.mark.parametrize("major_version", (2, 3))
+@pytest.mark.parametrize("user_latency", (-500_000, -24_000, 24_000, 500_000))
+def test_validate_data_doesnt_raise_for_a_large_manual_latency(
+    mocker, tmp_path, major_version, user_latency
+):
+    mocker.patch.object(
+        core,
+        "_detect_input_version",
+        return_value=(Version(major_version, 0, 0), True),
+    )
+    mocker.patch.object(core, "_plt")
+    input_path, output_path = tmp_path / "input.wav", tmp_path / "output.wav"
+    x = _write_synthetic_input(input_path)
+    np_to_wav(np.concatenate([np.zeros(50), x[:-50]]), output_path)
+
+    result = core.validate_data(input_path, output_path, user_latency)
+
+    # Half a million samples is longer than a split, so there's nothing left to use.
+    fits = abs(user_latency) < 500_000
+    assert result.pytorch.passed == fits
+    assert result.passed_critical == fits
+
+
 def test_simplified_trainer_removed_knobs_are_absent_from_core_api():
     present = _core_removed_kwargs_present()
     assert not present

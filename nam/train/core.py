@@ -635,23 +635,29 @@ def _check_v2(
 
         def get_blips(y):
             """
-            :return: [start/end,replicate]
+            :return: [start/end,replicate], or None if the latency puts any of them
+                outside of the recording
             """
-            i0, i1 = _V2_DATA_INFO.blip_locations[0]
-            j0, j1 = _V2_DATA_INFO.blip_locations[1]
-
-            i0, i1, j0, j1 = [i + delay for i in (i0, i1, j0, j1)]
             start = -10
             end = 1000
-            blips = _torch.stack(
-                [
-                    _torch.stack([y[i0 + start : i0 + end], y[i1 + start : i1 + end]]),
-                    _torch.stack([y[j0 + start : j0 + end], y[j1 + start : j1 + end]]),
-                ]
+            # Some locations count from the end of the file. Make them all absolute
+            # before shifting, or a slice can come up empty or wrap around.
+            positions = [
+                [(i + len(y) if i < 0 else i) + delay for i in locations]
+                for locations in _V2_DATA_INFO.blip_locations
+            ]
+            if any(i + start < 0 or i + end > len(y) for p in positions for i in p):
+                return None
+            return _torch.stack(
+                [_torch.stack([y[i + start : i + end] for i in p]) for p in positions]
             )
-            return blips
 
         blips = get_blips(y)
+        if blips is None:
+            print(
+                f"Can't check the blips; they're outside the file at latency {delay}."
+            )
+            return _metadata.DataChecks(version=2, passed=False)
         esr_0 = _ESR(blips[0][0], blips[0][1]).item()  # Within start
         esr_1 = _ESR(blips[1][0], blips[1][1]).item()  # Within end
         esr_cross_0 = _ESR(blips[0][0], blips[1][0]).item()  # 1st repeat, start vs end
@@ -796,7 +802,8 @@ def _check_data(
     else:
         print(f"Checks not implemented for input version {input_version}; skip")
         return None
-    out = f(input_path, output_path, delay, silent)
+    # By keyword: not every check takes `delay`, and it mustn't land in `silent`.
+    out = f(input_path, output_path, delay=delay, silent=silent)
     # Issue 442: Deprecate inputs
     if input_version.major != 3:
         print(
@@ -1577,14 +1584,19 @@ class _LengthValidation(_BaseModel):
 
 
 class DataValidationOutput(_BaseModel):
+    """
+    :param checks: None if not run because there's no latency to run it with
+    :param pytorch: Same as `checks`
+    """
+
     passed: bool
     passed_critical: bool
     sample_rate: _SampleRateValidation
     length: _LengthValidation
     input_version: str
     latency: _metadata.Latency
-    checks: _metadata.DataChecks
-    pytorch: _PyTorchDataValidation
+    checks: _Optional[_metadata.DataChecks]
+    pytorch: _Optional[_PyTorchDataValidation]
 
 
 def _check_audio_sample_rates(
@@ -1668,20 +1680,42 @@ def validate_data(
 
     # Latency analysis
     latency_analysis = _analyze_latency(
-        user_latency, input_version, input_path, output_path, silent=True
+        user_latency,
+        input_version,
+        input_path,
+        output_path,
+        silent=True,
+        # A blocking plot for each bad file of a batch isn't silent. The caller gets
+        # the outcome in the returned value.
+        _override_suppress_plots=True,
     )
     if latency_analysis.manual is None and any(
         val for val in latency_analysis.calibration.warnings.model_dump().values()
     ):
         passed = False
-    final_latency = _get_final_latency(latency_analysis)
+    try:
+        final_latency = _get_final_latency(latency_analysis)
+    except _FinalLatencyError as e:
+        # Everything below needs a latency. Fail this file only, so that the caller
+        # can go on to validate the others.
+        print(f"{output_path}: {e}")
+        return DataValidationOutput(
+            passed=False,
+            passed_critical=False,
+            sample_rate=sample_rate_validation,
+            length=length_validation,
+            input_version=str(input_version),
+            latency=latency_analysis,
+            checks=None,
+            pytorch=None,
+        )
 
     # Other data checks based on input file version
     data_checks = _check_data(
         input_path,
         output_path,
         input_version,
-        latency_analysis.calibration.recommended,
+        final_latency,
         silent=True,
     )
     passed = passed and data_checks.passed
