@@ -8,4 +8,5 @@ Tutorials
    gui
    full
    packed-training
+   latency
    calibration

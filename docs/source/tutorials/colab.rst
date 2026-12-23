@@ -76,7 +76,7 @@ Here are the options explained:
 
 **Training Parameters**
 * ``epochs``: Number of training epochs. NAM uses validation-set checkpointing and automatically restores the best checkpoint from the entire run after training completes.
-* ``latency_samples``: How far the output lags the input due to round-trip latency during reamping, in samples. If not ``"auto"``, it must be an integer value for the measured latency.
+* ``latency_samples``: How far the output lags the input due to round-trip latency during reamping, in samples. If not ``"auto"``, it must be an integer value for the measured latency. See :ref:`how to measure it<manual-latency>`.
 * ``ignore_checks``: Skips data-quality checks.
 
 **User Metadata**

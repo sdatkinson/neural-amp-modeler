@@ -48,6 +48,8 @@ line is just before the start of the response, like this:
 .. image:: media/gui/impulse-responses.png
     :scale: 50 %
 
+If they don't line up, you can :ref:`set the latency manually<manual-latency>`.
+
 Close this figure, and then you will see training proceed. At the end, you'll
 see a plot that compares the model's prediction against your recording:
 
