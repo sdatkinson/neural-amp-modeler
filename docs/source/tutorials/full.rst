@@ -48,8 +48,9 @@ and editing it to point to your audio files like this:
     number of samples means that the output lags the input by the provided 
     number of samples; a negative value means that the output `precedes` the 
     input (e.g. because your DAW over-compensated). If you're not sure exactly 
-    how much latency there is, it's usually a good idea to add a few samples 
-    just so that the model doesn't need to "predict the future"!
+    how much latency there is, it's usually a good idea to subtract a few
+    samples just so that the model doesn't need to "predict the future"! See
+    :ref:`manual-latency` for how to measure it.
 
 Next, copy to e.g. ``model.json`` a file for whichever model architecture you want to
 use (e.g.
